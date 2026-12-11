@@ -35,7 +35,7 @@ function errMsg(e) {
 
 // ---------- state ----------
 let USER = null, HID = null, ME = null, unsubs = [], mode = 'loading', gateErr = '', busy = false;
-const D = { hh: {}, cfg: { cooks: [], flex: [], rewards: [] }, kids: [], req: [], meals: {}, groceries: [], honey: [], history: [], members: [], pinHash: undefined };
+const D = { hh: {}, cfg: { cooks: [], flex: [], rewards: [] }, kids: [], req: [], meals: {}, groceries: [], honey: [], history: [], members: [], pinHash: undefined, events: [], evLoaded: false };
 let selKid = ss.get('fh_kid'), mgKid = ss.get('fh_mg');
 let calView = ss.get('fh_cal') === 'week' ? 'week' : 'day', dayOff = 0, mealOff = 0, pinBuf = '';
 const STORES = ['Kroger', 'Costco', 'Other'];
@@ -87,7 +87,7 @@ function enter(hid, member) {
   listen(); render(); startWake();
 }
 
-function stopListening() { unsubs.forEach(u => { try { u() } catch (e) { } }); unsubs = []; Object.assign(D, { hh: {}, cfg: { cooks: [], flex: [], rewards: [] }, kids: [], req: [], meals: {}, groceries: [], honey: [], history: [], members: [], pinHash: undefined }); }
+function stopListening() { unsubs.forEach(u => { try { u() } catch (e) { } }); unsubs = []; Object.assign(D, { hh: {}, cfg: { cooks: [], flex: [], rewards: [] }, kids: [], req: [], meals: {}, groceries: [], honey: [], history: [], members: [], pinHash: undefined, events: [], evLoaded: false }); }
 
 function listen() {
   const on = (ref, fn) => unsubs.push(onSnapshot(ref, fn, err => {
@@ -96,6 +96,7 @@ function listen() {
   }));
   const rows = s => s.docs.map(d => ({ id: d.id, ...d.data() }));
   on(hp(), s => { D.hh = s.data() || {}; go(); });
+  on(hp('events', isParent() ? 'all' : 'shared'), s => { const x = s.data() || {}; D.events = x.items || []; D.evLoaded = s.exists(); go(); });
   on(hp('config', 'main'), s => { const c = s.data() || {}; D.cfg = { cooks: c.cooks || [], flex: c.flex || [], rewards: c.rewards || [] }; go(); });
   on(query(hc('meals'), where('date', '>=', dkey(new Date(Date.now() - 21 * 864e5)))), s => { D.meals = {}; s.forEach(d => { D.meals[d.id] = d.data(); }); go(); });
   on(hc('groceries'), s => { D.groceries = rows(s).sort((a, b) => (a.ts || 0) - (b.ts || 0)); go(); });
@@ -171,6 +172,10 @@ async function joinHousehold(fd) {
 const GC = '<span class="coin g"></span>';
 const coinify = s => s.replace(/🪙/g, '<span class="coin s"></span>');
 const V = {};
+const evColor = c => /^#[0-9a-fA-F]{3,8}$/.test(c || '') ? c : '#999';
+const evOn = date => D.events.filter(e => e.d === date);
+const evDay = e => `<div class="dev" style="--c:${evColor(e.c)}"><div class="dt">${e.t ? esc(e.t) : 'All day'}</div><div><div class="dn">${esc(e.title)}</div><div class="dw">${esc(e.cal)}${e.loc ? ' · ' + esc(e.loc) : ''}</div></div></div>`;
+const evWeek = e => `<div class="ev" style="--c:${evColor(e.c)}"><small>${e.t ? esc(e.t) : 'All day'}</small><div>${esc(e.title)}</div><i>${esc(e.cal)}</i></div>`;
 const TABS_P = [['calendar', '📅', 'Calendar'], ['chores', '✅', 'Chores'], ['rewards', '🎁', 'Rewards'], ['meals', '🍽️', 'Dinner'], ['groceries', '🛒', 'Groceries'], ['honey', '📝', 'Honey-do'], ['parent', '🔒', 'Parent']];
 const TABS_T = TABS_P.slice(0, 5);
 const tabs = () => isParent() ? TABS_P : TABS_T;
@@ -197,17 +202,17 @@ function mealLine(k) { const m = D.meals[k]; if (!m || !m.cook) return ''; retur
 V.calendar = () => {
   const now = new Date(), dow = (now.getDay() + 6) % 7;
   const seg = `<div class="seg"><button class="${calView === 'day' ? 'on' : ''}" data-act="calView" data-v="day">Day</button><button class="${calView === 'week' ? 'on' : ''}" data-act="calView" data-v="week">Week</button></div>`;
-  const banner = '<div class="banner">Google Calendar events arrive in Phase 2. For now this shows chores and dinner.</div>';
+  const banner = !D.evLoaded && isParent() ? '<div class="banner">Google Calendar isn\'t connected yet. See CALENDAR-SETUP.md.</div>' : '';
   if (calView === 'day') {
     const d = new Date(now); d.setDate(now.getDate() + dayOff);
     const label = dayOff === 0 ? 'Today' : dayOff === 1 ? 'Tomorrow' : dayOff === -1 ? 'Yesterday' : d.toLocaleDateString([], { weekday: 'long' });
-    const body = (dayOff === 0 ? choreRow() : '') + mealLine(dkey(d));
+    const body = (dayOff === 0 ? choreRow() : '') + mealLine(dkey(d)) + evOn(dkey(d)).map(evDay).join('');
     return banner + `<div class="calbar">${seg}<div class="daynav"><button class="mini" data-act="calDay" data-v="-1">◀</button><div class="dl"><b>${label}</b><span>${d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}</span></div><button class="mini" data-act="calDay" data-v="1">▶</button>${dayOff ? '<button class="mini" data-act="calDay" data-v="0">Today</button>' : ''}</div></div><section class="panel">` + (body || '<p class="empty">Nothing scheduled.</p>') + '</section>';
   }
   const mon = new Date(now); mon.setDate(now.getDate() - dow); let cols = '';
   for (let i = 0; i < 7; i++) {
     const d = new Date(mon); d.setDate(mon.getDate() + i); const m = D.meals[dkey(d)];
-    cols += `<div class="day ${i === dow ? 'today' : ''}"><div class="dh"><span>${d.toLocaleDateString([], { weekday: 'short' })}</span><b>${d.getDate()}</b></div>` + (i === dow ? choreMini() : '') + (m && m.cook ? `<div class="ev" style="--c:${color(m.cook)}"><small>Dinner</small><div>🍳 ${esc(m.cook)} to cook</div>${m.d ? `<i>${esc(m.d)}</i>` : ''}</div>` : '') + '</div>';
+    cols += `<div class="day ${i === dow ? 'today' : ''}"><div class="dh"><span>${d.toLocaleDateString([], { weekday: 'short' })}</span><b>${d.getDate()}</b></div>` + (i === dow ? choreMini() : '') + (m && m.cook ? `<div class="ev" style="--c:${color(m.cook)}"><small>Dinner</small><div>🍳 ${esc(m.cook)} to cook</div>${m.d ? `<i>${esc(m.d)}</i>` : ''}</div>` : '') + evOn(dkey(d)).map(evWeek).join('') + '</div>';
   }
   return banner + '<div class="calbar">' + seg + '</div><div class="week">' + cols + '</div>';
 };
@@ -278,7 +283,7 @@ V.parent = () => {
   h += '<section class="panel"><h2>Rewards menu</h2>' + D.cfg.rewards.map(r => `<div class="row"><span class="what">${esc(r.icon)} ${esc(r.name)}</span>${whoChips(D.kids, 'rWho', r)}<input class="num" type="number" min="0" value="${r.cost}" data-change="rewardCost" data-v="${esc(r.id)}"><button class="mini" data-act="rCur" data-v="${esc(r.id)}">${r.cur === 'gold' ? GC + ' Gold' : '🪙 Silver'}</button><button class="mini no" data-act="delReward" data-v="${esc(r.id)}">Remove</button></div>`).join('') + '<form class="add" data-form="addReward"><input name="icon" placeholder="🎁" maxlength="4" class="emo"><input name="name" placeholder="New reward" required><input name="cost" type="number" min="0" value="2" class="num"><button class="btn">Add</button></form></section>';
   // Family & sharing
   const teenOf = kid => D.members.find(m => m.role === 'teen' && m.kidId === kid);
-  h += `<section class="panel"><h2>Family &amp; sharing</h2><form class="add" data-form="hhName"><input name="name" value="${esc(D.hh.name || '')}" placeholder="Household name" required><button class="btn ghost">Rename</button></form>`;
+  h += `<section class="panel"><h2>Family &amp; sharing</h2><form class="add" data-form="hhName"><input name="name" value="${esc(D.hh.name || '')}" placeholder="Household name" required><button class="btn ghost">Rename</button></form><p class="hint">Household ID (for calendar sync): <b>${esc(HID)}</b> <button class="mini" data-act="copyHid">Copy</button></p>`;
   if (shownCode) h += `<div class="banner" style="margin-top:12px">Invite code for ${esc(shownCode.label)}: <span class="code">${esc(shownCode.code)}</span><br>They open Family Hub, sign in with Google and choose "Join with a code". Works once, expires in 7 days. <button class="mini" data-act="hideCode">Done</button></div>`;
   h += '<h3 class="rh">Kids</h3>' + D.kids.map(k => { const t = teenOf(k.id); return `<div class="row"><span class="dot" style="background:${k.color}"></span><span class="what">${esc(k.emoji)} ${esc(k.name)}${t ? ` <small>· own phone: ${esc(t.email || t.name)}</small>` : ''}</span>${t ? '' : `<button class="mini" data-act="inviteTeen" data-v="${esc(k.id)}">📱 Invite to own phone</button>`}${armBtn('kid_' + k.id, 'Remove', 'delKid', k.id)}</div>`; }).join('') + `<form class="add" data-form="addKid"><input name="emoji" placeholder="🦊" maxlength="4" class="emo"><input name="name" placeholder="Kid's name" required><input name="color" type="color" value="${KID_COLORS[D.kids.length % KID_COLORS.length]}"><button class="btn">Add kid</button></form>`;
   h += '<h3 class="rh">Grown-ups <small class="hint">(dinner cooks and honey-do)</small></h3>' + cooks().map((c, i) => `<div class="row"><span class="dot" style="background:${c.color}"></span><span class="what">${esc(c.name)}</span><button class="mini no" data-act="delCook" data-v="${i}">Remove</button></div>`).join('') + '<form class="add" data-form="addCook"><input name="name" placeholder="Name (e.g. Coffee)" required><input name="color" type="color" value="#0ea5e9"><button class="btn">Add</button></form>';
@@ -415,6 +420,7 @@ const A = {
   inviteTeen: v => { const k = kidOf(v); if (k) return makeInvite('teen', k.id, k.name); },
   inviteParent: () => makeInvite('parent', '', 'a parent'),
   hideCode: () => { shownCode = null; render(); },
+  copyHid: () => { try { navigator.clipboard.writeText(HID).then(() => toast('Household ID copied'), () => toast(HID)); } catch (e) { toast(HID); } },
   pvSaver: v => { pinned = true; showSaver(v === 'night' ? 'night' : 'photo'); }
 };
 const F = {
