@@ -1,6 +1,6 @@
 // Family Hub service worker: makes the app installable and lets it open offline.
 // Network first, so new uploads show up right away; falls back to the cached copy offline.
-const CACHE = 'family-hub-v3';
+const CACHE = 'family-hub-v4';
 const SHELL = ['./', './index.html', './app.css', './app.js', './icons.js', './firebase-config.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', e => {
