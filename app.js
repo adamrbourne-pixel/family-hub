@@ -36,7 +36,7 @@ function errMsg(e) {
 
 // ---------- state ----------
 let USER = null, HID = null, ME = null, unsubs = [], mode = 'loading', gateErr = '', busy = false;
-const D = { hh: {}, cfg: { cooks: [], flex: [], rewards: [] }, kids: [], req: [], meals: {}, groceries: [], honey: [], history: [], members: [], pinHash: undefined, events: [], evLoaded: false };
+const D = { hh: {}, cfg: { cooks: [], flex: [], rewards: [] }, kids: [], req: [], meals: {}, groceries: [], honey: [], history: [], members: [], pinHash: undefined, events: [], evCals: [], evUpdated: null, evLoaded: false };
 let selKid = ss.get('fh_kid'), mgKid = ss.get('fh_mg');
 let calView = ss.get('fh_cal') === 'week' ? 'week' : 'day', dayOff = 0, mealOff = 0, pinBuf = '';
 const STORES = ['Kroger', 'Costco', 'Other'];
@@ -89,7 +89,7 @@ function enter(hid, member) {
   listen(); render(); startWake();
 }
 
-function stopListening() { unsubs.forEach(u => { try { u() } catch (e) { } }); unsubs = []; Object.assign(D, { hh: {}, cfg: { cooks: [], flex: [], rewards: [] }, kids: [], req: [], meals: {}, groceries: [], honey: [], history: [], members: [], pinHash: undefined, events: [], evLoaded: false }); }
+function stopListening() { unsubs.forEach(u => { try { u() } catch (e) { } }); unsubs = []; Object.assign(D, { hh: {}, cfg: { cooks: [], flex: [], rewards: [] }, kids: [], req: [], meals: {}, groceries: [], honey: [], history: [], members: [], pinHash: undefined, events: [], evCals: [], evUpdated: null, evLoaded: false }); }
 
 function listen() {
   const on = (ref, fn) => unsubs.push(onSnapshot(ref, fn, err => {
@@ -98,8 +98,8 @@ function listen() {
   }));
   const rows = s => s.docs.map(d => ({ id: d.id, ...d.data() }));
   on(hp(), s => { D.hh = s.data() || {}; go(); });
-  on(hp('events', isParent() ? 'all' : 'shared'), s => { const x = s.data() || {}; D.events = x.items || []; D.evLoaded = s.exists(); go(); });
-  on(hp('config', 'main'), s => { const c = s.data() || {}; D.cfg = { cooks: c.cooks || [], flex: c.flex || [], rewards: c.rewards || [] }; go(); });
+  on(hp('events', isParent() ? 'all' : 'shared'), s => { const x = s.data() || {}; D.events = x.items || []; D.evCals = x.cals || []; D.evUpdated = x.updated && x.updated.toMillis ? x.updated.toMillis() : null; D.evLoaded = s.exists(); go(); });
+  on(hp('config', 'main'), s => { const c = s.data() || {}; D.cfg = { cooks: c.cooks || [], flex: c.flex || [], rewards: c.rewards || [], calHidden: c.calHidden || [] }; go(); });
   on(query(hc('meals'), where('date', '>=', dkey(new Date(Date.now() - 21 * 864e5)))), s => { D.meals = {}; s.forEach(d => { D.meals[d.id] = d.data(); }); go(); });
   on(hc('groceries'), s => { D.groceries = rows(s).sort((a, b) => (a.ts || 0) - (b.ts || 0)); go(); });
   if (isParent()) {
@@ -175,7 +175,9 @@ const GC = '<span class="coin g"></span>';
 const coinify = s => s.replace(/🪙/g, '<span class="coin s"></span>');
 const V = {};
 const evColor = c => /^#[0-9a-fA-F]{3,8}$/.test(c || '') ? c : '#999';
-const evOn = date => D.events.filter(e => e.d === date);
+const calHidden = () => D.cfg.calHidden || [];
+// Hidden calendars drop out; an event that sits on two visible calendars shows once.
+const evOn = date => { const seen = {}, hid = calHidden(); return D.events.filter(e => { if (e.d !== date || (e.cid && hid.indexOf(e.cid) >= 0)) return false; if (e.u) { if (seen[e.u]) return false; seen[e.u] = 1; } return true; }); };
 const evDay = e => `<div class="dev" style="--c:${evColor(e.c)}"><div class="dt">${e.t ? esc(e.t) : 'All day'}</div><div><div class="dn">${esc(e.title)}</div><div class="dw">${esc(e.cal)}${e.loc ? ' · ' + esc(e.loc) : ''}</div></div></div>`;
 const evWeek = e => `<div class="ev" style="--c:${evColor(e.c)}"><small>${e.t ? esc(e.t) : 'All day'}</small><div>${esc(e.title)}</div><i>${esc(e.cal)}</i></div>`;
 const TABS_P = [['calendar', '📅', 'Calendar'], ['chores', '✅', 'Chores'], ['rewards', '🎁', 'Rewards'], ['meals', '🍽️', 'Dinner'], ['groceries', '🛒', 'Groceries'], ['honey', '📝', 'Honey-do'], ['parent', '🔒', 'Parent']];
@@ -204,7 +206,7 @@ function mealLine(k) { const m = D.meals[k]; if (!m || !m.cook) return ''; retur
 V.calendar = () => {
   const now = new Date(), dow = (now.getDay() + 6) % 7;
   const seg = `<div class="seg"><button class="${calView === 'day' ? 'on' : ''}" data-act="calView" data-v="day">Day</button><button class="${calView === 'week' ? 'on' : ''}" data-act="calView" data-v="week">Week</button></div>`;
-  const banner = !D.evLoaded && isParent() ? '<div class="banner">Google Calendar isn\'t connected yet. See CALENDAR-SETUP.md.</div>' : '';
+  const banner = !D.evLoaded && isParent() ? '<div class="banner">Google Calendar isn\'t connected yet. See CALENDAR-SETUP.md in the repo.</div>' : '';
   if (calView === 'day') {
     const d = new Date(now); d.setDate(now.getDate() + dayOff);
     const label = dayOff === 0 ? 'Today' : dayOff === 1 ? 'Tomorrow' : dayOff === -1 ? 'Yesterday' : d.toLocaleDateString([], { weekday: 'long' });
@@ -289,6 +291,8 @@ V.parent = () => {
   h += '<h3 class="rh">Kids</h3>' + D.kids.map(k => { const t = teenOf(k.id); return `<div class="row"><span class="dot" style="background:${k.color}"></span><span class="what"><button class="pkb" data-act="pickKid" data-v="${esc(k.id)}">${ico(k.emoji)}</button> <input class="kname" value="${esc(k.name)}" maxlength="30" data-change="kidName" data-v="${esc(k.id)}" aria-label="Name">${t ? ` <small>· own phone: ${esc(t.email || t.name)}</small>` : ''}</span>${t ? '' : `<button class="mini" data-act="inviteTeen" data-v="${esc(k.id)}">📱 Invite to own phone</button>`}${armBtn('kid_' + k.id, 'Remove', 'delKid', k.id)}</div>`; }).join('') + '<p class="hint">Tap a picture to change it. Tap a name to edit it.</p>' + `<form class="add" data-form="addKid"><input type="hidden" name="emoji" value=""><button type="button" class="emo pkb" data-act="pickField" data-v="kid">🦊</button><input name="name" placeholder="Kid's name" required><input name="color" type="color" value="${KID_COLORS[D.kids.length % KID_COLORS.length]}"><button class="btn">Add kid</button></form>`;
   h += '<h3 class="rh">Grown-ups <small class="hint">(dinner cooks and honey-do)</small></h3>' + cooks().map((c, i) => `<div class="row"><span class="dot" style="background:${c.color}"></span><span class="what">${esc(c.name)}</span><button class="mini no" data-act="delCook" data-v="${i}">Remove</button></div>`).join('') + '<form class="add" data-form="addCook"><input name="name" placeholder="Name (e.g. Coffee)" required><input name="color" type="color" value="#0ea5e9"><button class="btn">Add</button></form>';
   h += '<h3 class="rh">Who can sign in</h3>' + D.members.map(m => `<div class="row"><span class="what">${esc(m.name)} <small>${esc(m.email || '')} · ${m.role === 'teen' ? 'teen (' + esc((kidOf(m.kidId) || {}).name || '?') + ')' : 'parent'}</small></span>${m.id === USER.uid ? '<small class="hint">you</small>' : armBtn('mem_' + m.id, 'Remove access', 'delMember', m.id)}</div>`).join('') + '<div class="add"><button class="btn" data-act="inviteParent">Invite a parent</button></div>' + (shownCode ? `<div class="banner" id="invbox" style="margin-top:12px">Invite code for ${esc(shownCode.label)}: <span class="code">${esc(shownCode.code)}</span><br>Send them the link below. They sign in with Google and the code is filled in for them. Works once, expires in 7 days.<div class="add"><button class="btn" data-act="shareCode">📤 Send invite</button><button class="mini" data-act="hideCode">Done</button></div>${copyText && shownCode.msg === copyText ? `<textarea class="copybox" readonly>${esc(copyText)}</textarea>` : ''}</div>` : '') + '</section>';
+  // Calendars (filled in by the Google Calendar sync script)
+  h += '<section class="panel"><h2>📅 Calendars</h2>' + (D.evCals.length ? '<p class="hint">Every calendar shared with the hub\'s Google account shows up here on its own. Tap one to hide or show it everywhere, including teens\' phones.</p><div class="chips">' + D.evCals.map(c => `<button class="chip ${calHidden().indexOf(c.id) < 0 ? 'on' : ''}" style="--c:${evColor(c.c)}" data-act="calHide" data-v="${esc(c.id)}">${calHidden().indexOf(c.id) < 0 ? '👁' : '🚫'} ${esc(c.name)}</button>`).join('') + '</div>' : '<p class="empty">No calendars synced yet. See CALENDAR-SETUP.md in the repo.</p>') + (D.evUpdated ? `<p class="hint">Last synced ${new Date(D.evUpdated).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}${Date.now() - D.evUpdated > 45 * 6e4 ? ' ⚠️ That\'s over 45 minutes ago. Check the script\'s Executions page.' : ''}</p>` : '') + '</section>';
   // Settings
   h += `<section class="panel"><h2>Settings &amp; history</h2><div class="add"><button class="btn ghost" data-act="pvSaver" data-v="photo">Preview screensaver</button><button class="btn ghost" data-act="pvSaver" data-v="night">Preview night clock</button></div><p class="hint">Screensaver starts after 3 minutes untouched. Night clock runs 9 PM to 6 AM. Tap to wake.</p><label class="tg"><input type="checkbox" data-change="devSaver" ${saverOn() ? 'checked' : ''}> Screensaver and night clock on this device</label>${'wakeLock' in navigator ? `<label class="tg"><input type="checkbox" data-change="devWake" ${ls.get('fh_wake') === '1' ? 'checked' : ''}> Keep this screen on (wall tablet)</label>` : ''}<form class="add" data-form="pin"><input name="pin" inputmode="numeric" maxlength="4" placeholder="New 4-digit PIN" required><button class="btn">Change PIN</button></form><details style="margin-top:12px"><summary class="hint" style="cursor:pointer;font-weight:800">Import a starter setup (JSON)</summary><form class="add" data-form="import"><textarea name="json" class="copybox" placeholder="Paste the starter JSON here"></textarea><button class="btn">Import</button></form><p class="hint">Adds or replaces kids, chore charts, flex chores, rewards and grown-ups. Also adds any groceries, dinners and history in the file.</p></details><div class="hist">` + (D.history.length ? D.history.map(x => `<div><small>${new Date(x.ts).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</small>${esc(x.text)}</div>`).join('') : '<p class="empty">No activity yet.</p>') + '</div></section>';
   return h;
@@ -381,6 +385,7 @@ const A = {
   tab: v => { if (location.hash.slice(1) === v) render(); else location.hash = v; },
   kid: v => { selKid = v; ss.set('fh_kid', v); render(); },
   calView: v => { calView = v === 'week' ? 'week' : 'day'; ss.set('fh_cal', calView); render(); },
+  calHide: v => { const h = calHidden().slice(), i = h.indexOf(v); if (i >= 0) h.splice(i, 1); else h.push(v); return cfgSet({ calHidden: h }); },
   calDay: v => { dayOff = v === '0' ? 0 : dayOff + (+v); render(); },
   goChores: v => { if (!isTeen() && kidOf(v)) { selKid = v; ss.set('fh_kid', v); } location.hash = 'chores'; },
   done: async v => { const k = curKid(), c = choresOf(k).find(c => c.id === v); if (!k || !c || st(today(), k.id, c.id)) return; await markChore(k, c, false); },

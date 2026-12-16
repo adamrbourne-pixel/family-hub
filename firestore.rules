@@ -115,6 +115,13 @@ service cloud.firestore {
           || (isTeen(hid) && resource.data.kid == myKid(hid) && resource.data.status == 'pending');
       }
 
+      // Calendar events, written only by the Google Apps Script sync (it signs in as a project
+      // member, so it isn't bound by these rules). 'all' is parents only; 'shared' skips hidden calendars.
+      match /events/{docId} {
+        allow read: if isParent(hid) || (isMember(hid) && docId == 'shared');
+        allow write: if false;
+      }
+
       match /meals/{date} {
         allow read: if isMember(hid);
         allow write: if isParent(hid);

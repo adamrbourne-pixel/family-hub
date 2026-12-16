@@ -10,6 +10,7 @@ Live site: https://adamrbourne-pixel.github.io/family-hub/
 | `firebase-config.js` | Firebase project settings. These are public by design; the security rules are what protect the data. |
 | `manifest.webmanifest`, `sw.js`, `icons/` | Let the app install on phones and tablets and open offline |
 | `firestore.rules` | Security rules, pasted into the Firebase console |
+| `calendar-sync/`, `CALENDAR-SETUP.md` | Google Calendar sync script (runs in Google Apps Script, not here) and how to set it up |
 
 **Don't** upload `bourne-household-starter.json`. It contains your kids' names, and this repo is public.
 
@@ -73,5 +74,5 @@ Upload the changed file(s) to the repo through **Add file → Upload files** and
 - **Old approved chore records** are cleaned up automatically after 3 days.
 
 ## Roadmap
-- Phase 2: Google Calendar sync. Events show on the calendar, color-coded by person.
+- Done: one-way Google Calendar sync from bournfamily6@gmail.com. See `CALENDAR-SETUP.md`.
 - Later: a daily fitness challenge that earns coins.
