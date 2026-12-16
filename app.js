@@ -416,7 +416,7 @@ const A = {
   gDel: v => deleteDoc(hp('groceries', v)),
   gClear: async () => { const b = writeBatch(db); D.groceries.filter(g => g.done).forEach(g => b.delete(hp('groceries', g.id))); await b.commit(); },
   gCopy: v => { const open = D.groceries.filter(g => !g.done); const txt = STORES.filter(s => !v || s === v).map(s => { const it = open.filter(g => (g.store || 'Other') === s); return it.length ? s + ':\n' + it.map(g => '- ' + g.name).join('\n') : ''; }).filter(Boolean).join('\n\n'); if (!txt) return; const ok = () => { copyText = ''; render(); toast('Copied! Paste it into a text.'); }; const fail = () => { copyText = txt; render(); const b = $('.copybox'); if (b) { b.focus(); b.select(); } toast('Select and copy the text below'); }; try { navigator.clipboard.writeText(txt).then(ok, fail); } catch (e) { fail(); } },
-  cook: v => { const [k, n] = v.split('|'), m = D.meals[k] || {}; return setDoc(hp('meals', k), { date: k, d: m.d || '', cook: m.cook === n ? '' : n }); },
+  cook: v => { const [k, n] = v.split('|'), m = D.meals[k] || {}, ta = document.getElementById('meal_' + k); const up = { date: k, cook: m.cook === n ? '' : n }; if (ta) up.d = ta.value.trim(); return setDoc(hp('meals', k), up, { merge: true }); },
   mealWk: v => { mealOff = v === '0' ? 0 : mealOff + (+v); render(); },
   hFor: v => { const i = $('#hin'), val = i ? i.value : ''; hFor = v; ss.set('fh_hfor', v); render(); const j = $('#hin'); if (j) j.value = val; },
   hToggle: v => { const x = D.honey.find(h => h.id === v); if (x) return updateDoc(hp('honey', v), { done: !x.done }); },
@@ -469,7 +469,7 @@ const F = {
 };
 const C = {
   kidName: (v, val) => { const k = kidOf(v), n = String(val || '').trim().slice(0, 30); if (!k || !n || n === k.name) return; return kidSet(v, { name: n }).then(() => { log(`Renamed ${k.name} to ${n}`); toast('Name saved'); }); },
-  meal: (v, val) => { const m = D.meals[v] || {}; return setDoc(hp('meals', v), { date: v, d: String(val).trim(), cook: m.cook || '' }); },
+  meal: (v, val) => setDoc(hp('meals', v), { date: v, d: String(val).trim() }, { merge: true }),
   choreTok: (v, val) => kidSet(mgKid, { chores: choresOf(kidOf(mgKid)).map(c => c.id === v ? { ...c, tokens: Math.max(0, parseInt(val) || 0) } : c) }),
   flexTok: (v, val) => cfgSet({ flex: D.cfg.flex.map(f => f.id === v ? { ...f, tokens: Math.max(0, parseInt(val) || 0) } : f) }),
   rewardCost: (v, val) => cfgSet({ rewards: D.cfg.rewards.map(r => r.id === v ? { ...r, cost: Math.max(0, parseInt(val) || 0) } : r) }),
