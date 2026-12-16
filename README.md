@@ -7,6 +7,7 @@ Live site: https://adamrbourne-pixel.github.io/family-hub/
 | File | What it is |
 |---|---|
 | `index.html`, `app.css`, `app.js` | The app |
+| `event-editor.js` | The add/edit event form (changes go to Google Calendar through the sync script) |
 | `firebase-config.js` | Firebase project settings. These are public by design; the security rules are what protect the data. |
 | `manifest.webmanifest`, `sw.js`, `icons/` | Let the app install on phones and tablets and open offline |
 | `firestore.rules` | Security rules, pasted into the Firebase console |

@@ -29,7 +29,22 @@ Calendars bournfamily6 owns itself (like a family calendar made there) need noth
 2. **Review permissions** → choose bournfamily6 → **Advanced → Go to Family Hub Calendar Sync (unsafe) → Allow**. That warning appears because it's your own unpublished script.
 3. The log should say `Synced N events from N calendars`. Refresh the hub.
 
-To turn it off, run **stop**. To see what the account can read, run **listCalendars**.
+To turn it off, run **stop** (it stops the hub's changes from reaching Google too). To see what the account can read, run **listCalendars**.
+
+## Two-way: adding and editing events from the hub
+Parents (after the PIN) can add, change and delete events on **one** calendar: by default the account's own calendar (bournfamily6's main one). The hub drops each change in an outbox, and the script applies it within about a minute. Until then the event shows with ⏳.
+
+Already running the one-way sync? Do this once:
+1. **Rules:** paste the new `firestore.rules` into Firebase → Firestore → Rules → **Publish** (it adds the outbox).
+2. **Script:** signed in as bournfamily6, open the **Family Hub Calendar Sync** project and replace `Code.gs` and `appsscript.json` with the new ones from `calendar-sync/`. Put your `HOUSEHOLD_ID` back in. Click 💾 **Save**.
+3. Run **setup** again. Google asks for permission again, now to **see and edit** calendars. Allow it. (It also turns on Google's Calendar API for the script; that's the `Calendar` entry under **Services** on the left.)
+4. Refresh the hub. **+ Event** shows on the Calendar tab for parents, and tapping an event on the family calendar opens it.
+
+To write to a different calendar, set `FAMILY_CAL_ID` at the top of `Code.gs` to its ID (run **listCalendars** to see IDs). bournfamily6 must own it, or have it shared as **Make changes to events**.
+
+What you can set, same as Google Calendar: title, all-day or times, start and end, repeat (presets or custom, with an end date or count), location, description, notifications, color, guests (with or without emailing them), busy/free and visibility. Repeating events ask **This event / This and following / All events** when you save or delete. Repeats that Google's custom options can't build (set up some other way) show as "Keep current repeat" and are left alone.
+
+Only events on the family calendar can be edited. Other calendars stay read-only in the hub.
 
 ## Troubleshooting
 | Problem | Fix |
@@ -39,3 +54,6 @@ To turn it off, run **stop**. To see what the account can read, run **listCalend
 | A calendar is missing | bournfamily6 hasn't accepted the share. Open the share email while signed in as bournfamily6, then wait 15 minutes or run **sync**. |
 | Hub says "Last synced … over 45 minutes ago" | Open script.google.com → the project → **Executions** to see the error. |
 | Hub still says "isn't connected yet" | Step 1 wasn't published, or the script hasn't run successfully yet. |
+| No **+ Event** button | The script hasn't been updated and re-run (Two-way, steps 2–3), or `FAMILY_CAL_ID` isn't a calendar this account can see. The script's log says which. |
+| A red "Couldn't add…" banner on the Calendar tab | Google refused the change; the banner gives the reason. Usually the calendar isn't writable by bournfamily6. Fix it, then tap **Retry**. |
+| ⏳ events never clear | The 1-minute timer isn't running. Run **setup** again, then check **Executions**. |

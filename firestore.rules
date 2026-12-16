@@ -122,6 +122,17 @@ service cloud.firestore {
         allow write: if false;
       }
 
+      // Hub → Google Calendar outbox. Parents queue adds, edits and deletes; the Apps Script
+      // applies them to the family calendar and removes each entry (or marks it 'error').
+      match /calOut/{id} {
+        allow read, delete: if isParent(hid);
+        allow create: if isParent(hid)
+          && request.resource.data.op in ['add', 'edit', 'del']
+          && request.resource.data.state == 'pending'
+          && request.resource.data.by == request.auth.uid;
+        allow update: if isParent(hid) && request.resource.data.state == 'pending';
+      }
+
       match /meals/{date} {
         allow read: if isMember(hid);
         allow write: if isParent(hid);

@@ -1,6 +1,7 @@
 // Family Hub: multi-family version on Firebase (Google sign-in + Firestore).
 import { firebaseConfig } from './firebase-config.js';
 import { ico, openPicker, KID_GROUPS, CHORE_GROUPS, REWARD_GROUPS } from './icons.js';
+import { openEventEditor, closeEventEditor } from './event-editor.js';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import { initializeFirestore, getFirestore, persistentLocalCache, persistentMultipleTabManager, doc, collection, getDoc, setDoc, updateDoc, deleteDoc, addDoc, onSnapshot, query, where, orderBy, limit, writeBatch, runTransaction, serverTimestamp, Timestamp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
@@ -36,7 +37,7 @@ function errMsg(e) {
 
 // ---------- state ----------
 let USER = null, HID = null, ME = null, unsubs = [], mode = 'loading', gateErr = '', busy = false;
-const D = { hh: {}, cfg: { cooks: [], flex: [], rewards: [] }, kids: [], req: [], meals: {}, groceries: [], honey: [], history: [], members: [], pinHash: undefined, events: [], evCals: [], evUpdated: null, evLoaded: false };
+const D = { hh: {}, cfg: { cooks: [], flex: [], rewards: [] }, kids: [], req: [], meals: {}, groceries: [], honey: [], history: [], members: [], pinHash: undefined, events: [], evCals: [], evUpdated: null, evLoaded: false, calOut: [], fam: '', rec: {}, ecol: {} };
 let selKid = ss.get('fh_kid'), mgKid = ss.get('fh_mg');
 let calView = ss.get('fh_cal') === 'week' ? 'week' : 'day', dayOff = 0, mealOff = 0, pinBuf = '';
 const STORES = ['Kroger', 'Costco', 'Other'];
@@ -89,7 +90,7 @@ function enter(hid, member) {
   listen(); render(); startWake();
 }
 
-function stopListening() { unsubs.forEach(u => { try { u() } catch (e) { } }); unsubs = []; Object.assign(D, { hh: {}, cfg: { cooks: [], flex: [], rewards: [] }, kids: [], req: [], meals: {}, groceries: [], honey: [], history: [], members: [], pinHash: undefined, events: [], evCals: [], evUpdated: null, evLoaded: false }); }
+function stopListening() { closeEventEditor(); unsubs.forEach(u => { try { u() } catch (e) { } }); unsubs = []; Object.assign(D, { hh: {}, cfg: { cooks: [], flex: [], rewards: [] }, kids: [], req: [], meals: {}, groceries: [], honey: [], history: [], members: [], pinHash: undefined, events: [], evCals: [], evUpdated: null, evLoaded: false, calOut: [], fam: '', rec: {}, ecol: {} }); }
 
 function listen() {
   const on = (ref, fn) => unsubs.push(onSnapshot(ref, fn, err => {
@@ -98,7 +99,7 @@ function listen() {
   }));
   const rows = s => s.docs.map(d => ({ id: d.id, ...d.data() }));
   on(hp(), s => { D.hh = s.data() || {}; go(); });
-  on(hp('events', isParent() ? 'all' : 'shared'), s => { const x = s.data() || {}; D.events = x.items || []; D.evCals = x.cals || []; D.evUpdated = x.updated && x.updated.toMillis ? x.updated.toMillis() : null; D.evLoaded = s.exists(); go(); });
+  on(hp('events', isParent() ? 'all' : 'shared'), s => { const x = s.data() || {}; D.events = x.items || []; D.evCals = x.cals || []; D.evUpdated = x.updated && x.updated.toMillis ? x.updated.toMillis() : null; D.evLoaded = s.exists(); D.fam = x.fam || ''; D.rec = x.rec || {}; D.ecol = x.ecol || {}; go(); });
   on(hp('config', 'main'), s => { const c = s.data() || {}; D.cfg = { cooks: c.cooks || [], flex: c.flex || [], rewards: c.rewards || [], calHidden: c.calHidden || [] }; go(); });
   on(query(hc('meals'), where('date', '>=', dkey(new Date(Date.now() - 21 * 864e5)))), s => { D.meals = {}; s.forEach(d => { D.meals[d.id] = d.data(); }); go(); });
   on(hc('groceries'), s => { D.groceries = rows(s).sort((a, b) => (a.ts || 0) - (b.ts || 0)); go(); });
@@ -109,6 +110,8 @@ function listen() {
     on(query(hc('history'), orderBy('ts', 'desc'), limit(40)), s => { D.history = rows(s); go(); });
     on(hc('members'), s => { D.members = rows(s); go(); });
     on(hp('private', 'pin'), s => { D.pinHash = s.exists() ? s.data().hash : null; go(); });
+    // Own error handler: until the new rules are published this is refused, and that mustn't sign anyone out.
+    unsubs.push(onSnapshot(hc('calOut'), s => { D.calOut = rows(s).sort((a, b) => (a.ts || 0) - (b.ts || 0)); go(); }, err => console.warn('Calendar outbox:', err.code)));
   } else {
     on(hp('kids', ME.kidId), s => { D.kids = s.exists() ? [{ id: s.id, ...s.data() }] : []; go(); });
     let a = [], b = [];
@@ -177,9 +180,27 @@ const V = {};
 const evColor = c => /^#[0-9a-fA-F]{3,8}$/.test(c || '') ? c : '#999';
 const calHidden = () => D.cfg.calHidden || [];
 // Hidden calendars drop out; an event that sits on two visible calendars shows once.
-const evOn = date => { const seen = {}, hid = calHidden(); return D.events.filter(e => { if (e.d !== date || (e.cid && hid.indexOf(e.cid) >= 0)) return false; if (e.u) { if (seen[e.u]) return false; seen[e.u] = 1; } return true; }); };
-const evDay = e => `<div class="dev" style="--c:${evColor(e.c)}"><div class="dt">${e.t ? esc(e.t) : 'All day'}</div><div><div class="dn">${esc(e.title)}</div><div class="dw">${esc(e.cal)}${e.loc ? ' · ' + esc(e.loc) : ''}</div></div></div>`;
-const evWeek = e => `<div class="ev" style="--c:${evColor(e.c)}"><small>${e.t ? esc(e.t) : 'All day'}</small><div>${esc(e.title)}</div><i>${esc(e.cal)}</i></div>`;
+// Prefers the family-calendar copy (the editable one). Changes waiting in the outbox show with ⏳.
+const famCal = () => D.evCals.find(c => c.id === D.fam) || { name: 'the family calendar', c: '#999' };
+const canAddEv = () => isParent() && !!D.fam;
+const opHits = (o, e) => e.g && (o.scope === 'one' || !o.mid ? e.g.id === o.eid : e.g.m === o.mid && (o.scope === 'all' || e.g.s >= o.os));
+const hhmm = t => new Date('2000-01-01T' + t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const evOn = date => {
+  const hid = calHidden(), out = [], at = {};
+  D.events.forEach(e => {
+    if (e.d !== date || (e.cid && hid.indexOf(e.cid) >= 0)) return;
+    if (e.u && at[e.u] !== undefined) { if (e.g && !out[at[e.u]].g) out[at[e.u]] = e; return; }
+    if (e.u) at[e.u] = out.length; out.push(e);
+  });
+  const ops = D.calOut.filter(o => o.state !== 'error'), fc = famCal();
+  const list = out.map(e => { const o = ops.find(o => o.op !== 'add' && opHits(o, e)); return o ? Object.assign({}, e, { pend: o.op }) : e; });
+  ops.filter(o => o.op === 'add' && o.ev && o.ev.s === date).forEach(o => list.push({ title: o.ev.title || '(No title)', t: o.ev.ad ? '' : hhmm(o.ev.sT), s: o.ev.ad ? 0 : new Date(date + 'T' + o.ev.sT).getTime(), cal: fc.name, c: fc.c, loc: o.ev.loc, pend: 'add' }));
+  return list.sort((a, b) => (a.s || 0) - (b.s || 0));
+};
+const evAttr = e => (e.g && !e.pend && isParent() ? ` tap" data-act="evOpen" data-v="${esc(e.g.id)}` : '') + (e.pend === 'del' ? ' pend del' : e.pend ? ' pend' : '');
+const evT = e => (e.pend ? '⏳ ' : '') + esc(e.title);
+const evDay = e => `<div class="dev${evAttr(e)}" style="--c:${evColor(e.c)}"><div class="dt">${e.t ? esc(e.t) : 'All day'}</div><div><div class="dn">${evT(e)}</div><div class="dw">${esc(e.cal)}${e.loc ? ' · ' + esc(e.loc) : ''}</div></div></div>`;
+const evWeek = e => `<div class="ev${evAttr(e)}" style="--c:${evColor(e.c)}"><small>${e.t ? esc(e.t) : 'All day'}</small><div>${evT(e)}</div><i>${esc(e.cal)}</i></div>`;
 const TABS_P = [['calendar', '📅', 'Calendar'], ['chores', '✅', 'Chores'], ['rewards', '🎁', 'Rewards'], ['meals', '🍽️', 'Dinner'], ['groceries', '🛒', 'Groceries'], ['honey', '📝', 'Honey-do'], ['parent', '🔒', 'Parent']];
 const TABS_T = TABS_P.slice(0, 5);
 const tabs = () => isParent() ? TABS_P : TABS_T;
@@ -206,19 +227,21 @@ function mealLine(k) { const m = D.meals[k]; if (!m || !m.cook) return ''; retur
 V.calendar = () => {
   const now = new Date(), dow = (now.getDay() + 6) % 7;
   const seg = `<div class="seg"><button class="${calView === 'day' ? 'on' : ''}" data-act="calView" data-v="day">Day</button><button class="${calView === 'week' ? 'on' : ''}" data-act="calView" data-v="week">Week</button></div>`;
-  const banner = !D.evLoaded && isParent() ? '<div class="banner">Google Calendar isn\'t connected yet. See CALENDAR-SETUP.md in the repo.</div>' : '';
+  const banner = (!D.evLoaded && isParent() ? '<div class="banner">Google Calendar isn\'t connected yet. See CALENDAR-SETUP.md in the repo.</div>' : '') +
+    (isParent() ? D.calOut.filter(o => o.state === 'error').map(o => `<div class="banner">⚠️ Couldn't ${o.op === 'del' ? 'delete' : o.op === 'edit' ? 'change' : 'add'} ${o.ev && o.ev.title ? '“' + esc(o.ev.title) + '”' : 'an event'} in Google Calendar: ${esc(o.err || 'unknown error')} <button class="mini" data-act="evRetry" data-v="${esc(o.id)}">Retry</button> <button class="mini" data-act="evDismiss" data-v="${esc(o.id)}">Dismiss</button></div>`).join('') : '');
+  const addBtn = d => canAddEv() ? `<button class="btn" data-act="evNew" data-v="${d}">+ Event</button>` : '';
   if (calView === 'day') {
     const d = new Date(now); d.setDate(now.getDate() + dayOff);
     const label = dayOff === 0 ? 'Today' : dayOff === 1 ? 'Tomorrow' : dayOff === -1 ? 'Yesterday' : d.toLocaleDateString([], { weekday: 'long' });
     const body = (dayOff === 0 ? choreRow() : '') + mealLine(dkey(d)) + evOn(dkey(d)).map(evDay).join('');
-    return banner + `<div class="calbar">${seg}<div class="daynav"><button class="mini" data-act="calDay" data-v="-1">◀</button><div class="dl"><b>${label}</b><span>${d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}</span></div><button class="mini" data-act="calDay" data-v="1">▶</button>${dayOff ? '<button class="mini" data-act="calDay" data-v="0">Today</button>' : ''}</div></div><section class="panel">` + (body || '<p class="empty">Nothing scheduled.</p>') + '</section>';
+    return banner + `<div class="calbar">${seg}<div class="daynav"><button class="mini" data-act="calDay" data-v="-1">◀</button><div class="dl"><b>${label}</b><span>${d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}</span></div><button class="mini" data-act="calDay" data-v="1">▶</button>${dayOff ? '<button class="mini" data-act="calDay" data-v="0">Today</button>' : ''}</div>${addBtn(dkey(d))}</div><section class="panel">` + (body || '<p class="empty">Nothing scheduled.</p>') + '</section>';
   }
   const mon = new Date(now); mon.setDate(now.getDate() - dow); let cols = '';
   for (let i = 0; i < 7; i++) {
     const d = new Date(mon); d.setDate(mon.getDate() + i); const m = D.meals[dkey(d)];
-    cols += `<div class="day ${i === dow ? 'today' : ''}"><div class="dh"><span>${d.toLocaleDateString([], { weekday: 'short' })}</span><b>${d.getDate()}</b></div>` + (i === dow ? choreMini() : '') + (m && m.cook ? `<div class="ev" style="--c:${color(m.cook)}"><small>Dinner</small><div>🍳 ${esc(m.cook)} to cook</div>${m.d ? `<i>${esc(m.d)}</i>` : ''}</div>` : '') + evOn(dkey(d)).map(evWeek).join('') + '</div>';
+    cols += `<div class="day ${i === dow ? 'today' : ''}"><div class="dh${canAddEv() ? ` tap" data-act="evNew" data-v="${dkey(d)}` : ''}"><span>${d.toLocaleDateString([], { weekday: 'short' })}</span><b>${d.getDate()}</b></div>` + (i === dow ? choreMini() : '') + (m && m.cook ? `<div class="ev" style="--c:${color(m.cook)}"><small>Dinner</small><div>🍳 ${esc(m.cook)} to cook</div>${m.d ? `<i>${esc(m.d)}</i>` : ''}</div>` : '') + evOn(dkey(d)).map(evWeek).join('') + '</div>';
   }
-  return banner + '<div class="calbar">' + seg + '</div><div class="week">' + cols + '</div>';
+  return banner + '<div class="calbar">' + seg + addBtn(today()) + '</div><div class="week">' + cols + '</div>';
 };
 
 V.chores = () => {
@@ -292,7 +315,7 @@ V.parent = () => {
   h += '<h3 class="rh">Grown-ups <small class="hint">(dinner cooks and honey-do)</small></h3>' + cooks().map((c, i) => `<div class="row"><span class="dot" style="background:${c.color}"></span><span class="what">${esc(c.name)}</span><button class="mini no" data-act="delCook" data-v="${i}">Remove</button></div>`).join('') + '<form class="add" data-form="addCook"><input name="name" placeholder="Name (e.g. Coffee)" required><input name="color" type="color" value="#0ea5e9"><button class="btn">Add</button></form>';
   h += '<h3 class="rh">Who can sign in</h3>' + D.members.map(m => `<div class="row"><span class="what">${esc(m.name)} <small>${esc(m.email || '')} · ${m.role === 'teen' ? 'teen (' + esc((kidOf(m.kidId) || {}).name || '?') + ')' : 'parent'}</small></span>${m.id === USER.uid ? '<small class="hint">you</small>' : armBtn('mem_' + m.id, 'Remove access', 'delMember', m.id)}</div>`).join('') + '<div class="add"><button class="btn" data-act="inviteParent">Invite a parent</button></div>' + (shownCode ? `<div class="banner" id="invbox" style="margin-top:12px">Invite code for ${esc(shownCode.label)}: <span class="code">${esc(shownCode.code)}</span><br>Send them the link below. They sign in with Google and the code is filled in for them. Works once, expires in 7 days.<div class="add"><button class="btn" data-act="shareCode">📤 Send invite</button><button class="mini" data-act="hideCode">Done</button></div>${copyText && shownCode.msg === copyText ? `<textarea class="copybox" readonly>${esc(copyText)}</textarea>` : ''}</div>` : '') + '</section>';
   // Calendars (filled in by the Google Calendar sync script)
-  h += '<section class="panel"><h2>📅 Calendars</h2>' + (D.evCals.length ? '<p class="hint">Every calendar shared with the hub\'s Google account shows up here on its own. Tap one to hide or show it everywhere, including teens\' phones.</p><div class="chips">' + D.evCals.map(c => `<button class="chip ${calHidden().indexOf(c.id) < 0 ? 'on' : ''}" style="--c:${evColor(c.c)}" data-act="calHide" data-v="${esc(c.id)}">${calHidden().indexOf(c.id) < 0 ? '👁' : '🚫'} ${esc(c.name)}</button>`).join('') + '</div>' : '<p class="empty">No calendars synced yet. See CALENDAR-SETUP.md in the repo.</p>') + (D.evUpdated ? `<p class="hint">Last synced ${new Date(D.evUpdated).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}${Date.now() - D.evUpdated > 45 * 6e4 ? ' ⚠️ That\'s over 45 minutes ago. Check the script\'s Executions page.' : ''}</p>` : '') + '</section>';
+  h += '<section class="panel"><h2>📅 Calendars</h2>' + (D.evCals.length ? '<p class="hint">Every calendar shared with the hub\'s Google account shows up here on its own. Tap one to hide or show it everywhere, including teens\' phones.</p><div class="chips">' + D.evCals.map(c => `<button class="chip ${calHidden().indexOf(c.id) < 0 ? 'on' : ''}" style="--c:${evColor(c.c)}" data-act="calHide" data-v="${esc(c.id)}">${calHidden().indexOf(c.id) < 0 ? '👁' : '🚫'} ${esc(c.name)}</button>`).join('') + '</div>' : '<p class="empty">No calendars synced yet. See CALENDAR-SETUP.md in the repo.</p>') + (D.evUpdated ? `<p class="hint">Last synced ${new Date(D.evUpdated).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}${Date.now() - D.evUpdated > 45 * 6e4 ? ' ⚠️ That\'s over 45 minutes ago. Check the script\'s Executions page.' : ''}</p>` : '') + (D.fam ? `<p class="hint">Events added or changed in the hub go to <b>${esc(famCal().name)}</b>.</p>` : D.evLoaded ? '<p class="hint">To add and edit events from the hub, update the sync script (CALENDAR-SETUP.md, “Two-way”).</p>' : '') + '</section>';
   // Settings
   h += `<section class="panel"><h2>Settings &amp; history</h2><div class="add"><button class="btn ghost" data-act="pvSaver" data-v="photo">Preview screensaver</button><button class="btn ghost" data-act="pvSaver" data-v="night">Preview night clock</button></div><p class="hint">Screensaver starts after 3 minutes untouched. Night clock runs 9 PM to 6 AM. Tap to wake.</p><label class="tg"><input type="checkbox" data-change="devSaver" ${saverOn() ? 'checked' : ''}> Screensaver and night clock on this device</label>${'wakeLock' in navigator ? `<label class="tg"><input type="checkbox" data-change="devWake" ${ls.get('fh_wake') === '1' ? 'checked' : ''}> Keep this screen on (wall tablet)</label>` : ''}<form class="add" data-form="pin"><input name="pin" inputmode="numeric" maxlength="4" placeholder="New 4-digit PIN" required><button class="btn">Change PIN</button></form><details style="margin-top:12px"><summary class="hint" style="cursor:pointer;font-weight:800">Import a starter setup (JSON)</summary><form class="add" data-form="import"><textarea name="json" class="copybox" placeholder="Paste the starter JSON here"></textarea><button class="btn">Import</button></form><p class="hint">Adds or replaces kids, chore charts, flex chores, rewards and grown-ups. Also adds any groceries, dinners and history in the file.</p></details><div class="hist">` + (D.history.length ? D.history.map(x => `<div><small>${new Date(x.ts).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</small>${esc(x.text)}</div>`).join('') : '<p class="empty">No activity yet.</p>') + '</div></section>';
   return h;
@@ -383,6 +406,10 @@ const A = {
   signOut: async () => { ss.set(unlockKey(), '0'); await signOut(auth); },
   install: async () => { if (!installEvt) return; installEvt.prompt(); try { await installEvt.userChoice; } catch (e) { } installEvt = null; render(); },
   tab: v => { if (location.hash.slice(1) === v) render(); else location.hash = v; },
+  evNew: v => { if (!pinFirst()) editEvent(null, v); },
+  evOpen: v => { if (pinFirst()) return; const e = D.events.find(x => x.g && x.g.id === v); if (e) editEvent(e); },
+  evRetry: v => updateDoc(hp('calOut', v), { state: 'pending', err: '' }),
+  evDismiss: v => deleteDoc(hp('calOut', v)),
   kid: v => { selKid = v; ss.set('fh_kid', v); render(); },
   calView: v => { calView = v === 'week' ? 'week' : 'day'; ss.set('fh_cal', calView); render(); },
   calHide: v => { const h = calHidden().slice(), i = h.indexOf(v); if (i >= 0) h.splice(i, 1); else h.push(v); return cfgSet({ calHidden: h }); },
@@ -476,6 +503,13 @@ const C = {
   devSaver: (v, val, el) => { ls.set('fh_saver', el.checked ? '1' : '0'); if (!el.checked) hideSaver(); },
   devWake: (v, val, el) => { ls.set('fh_wake', el.checked ? '1' : '0'); startWake(); }
 };
+// Calendar changes go to an outbox; the Apps Script in the family Google account applies them.
+function pinFirst() { if (unlocked()) return false; toast('Enter the parent PIN first.'); location.hash = 'parent'; return true; }
+function editEvent(e, date) {
+  const fc = famCal();
+  openEventEditor({ date, item: e, rules: e && e.g.m ? D.rec[e.g.m] || null : null, palette: D.ecol, calName: fc.name, calColor: evColor(fc.c),
+    onSave: op => { addDoc(hc('calOut'), Object.assign(op, { by: USER.uid, ts: Date.now(), state: 'pending' })).catch(err => toast(errMsg(err))); toast(op.op === 'del' ? 'Deleting… it\'ll be gone from Google Calendar in about a minute.' : 'Saved. It\'ll be in Google Calendar in about a minute.'); } });
+}
 const safe = p => Promise.resolve(p).catch(e => { console.error(e); toast(errMsg(e)); });
 root.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b && A[b.dataset.act]) safe(A[b.dataset.act](b.dataset.v, b)); });
 root.addEventListener('submit', e => { e.preventDefault(); const f = e.target; if (F[f.dataset.form]) safe(F[f.dataset.form](new FormData(f))); });
