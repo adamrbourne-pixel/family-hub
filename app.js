@@ -2,6 +2,7 @@
 import { firebaseConfig } from './firebase-config.js';
 import { ico, openPicker, KID_GROUPS, CHORE_GROUPS, REWARD_GROUPS } from './icons.js';
 import { openEventEditor, closeEventEditor } from './event-editor.js';
+import { LEVELS, START, TOP, REASONS, levelIdx, keepDays, celebrate } from './color-chart.js';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import { initializeFirestore, getFirestore, persistentLocalCache, persistentMultipleTabManager, doc, collection, getDoc, setDoc, updateDoc, deleteDoc, addDoc, onSnapshot, query, where, orderBy, limit, writeBatch, runTransaction, serverTimestamp, Timestamp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
@@ -100,11 +101,11 @@ function listen() {
   const rows = s => s.docs.map(d => ({ id: d.id, ...d.data() }));
   on(hp(), s => { D.hh = s.data() || {}; go(); });
   on(hp('events', isParent() ? 'all' : 'shared'), s => { const x = s.data() || {}; D.events = x.items || []; D.evCals = x.cals || []; D.evUpdated = x.updated && x.updated.toMillis ? x.updated.toMillis() : null; D.evLoaded = s.exists(); D.fam = x.fam || ''; D.rec = x.rec || {}; D.ecol = x.ecol || {}; go(); });
-  on(hp('config', 'main'), s => { const c = s.data() || {}; D.cfg = { cooks: c.cooks || [], flex: c.flex || [], rewards: c.rewards || [], calHidden: c.calHidden || [] }; go(); });
+  on(hp('config', 'main'), s => { const c = s.data() || {}; D.cfg = { cooks: c.cooks || [], flex: c.flex || [], rewards: c.rewards || [], calHidden: c.calHidden || [], color: c.color || {} }; go(); });
   on(query(hc('meals'), where('date', '>=', dkey(new Date(Date.now() - 21 * 864e5)))), s => { D.meals = {}; s.forEach(d => { D.meals[d.id] = d.data(); }); go(); });
   on(hc('groceries'), s => { D.groceries = rows(s).sort((a, b) => (a.ts || 0) - (b.ts || 0)); go(); });
   if (isParent()) {
-    on(hc('kids'), s => { D.kids = rows(s).sort((a, b) => (a.order || 0) - (b.order || 0)); go(); });
+    on(hc('kids'), s => { const was = D.kids; D.kids = rows(s).sort((a, b) => (a.order || 0) - (b.order || 0)); go(); dragonWatch(was); });
     on(hc('requests'), s => { D.req = rows(s).sort((a, b) => (a.ts || 0) - (b.ts || 0)); pruneOld(); go(); });
     on(hc('honey'), s => { D.honey = rows(s).sort((a, b) => (a.ts || 0) - (b.ts || 0)); go(); });
     on(query(hc('history'), orderBy('ts', 'desc'), limit(40)), s => { D.history = rows(s); go(); });
@@ -201,8 +202,8 @@ const evAttr = e => (e.g && !e.pend && isParent() ? ` tap" data-act="evOpen" dat
 const evT = e => (e.pend ? '⏳ ' : '') + esc(e.title);
 const evDay = e => `<div class="dev${evAttr(e)}" style="--c:${evColor(e.c)}"><div class="dt">${e.t ? esc(e.t) : 'All day'}</div><div><div class="dn">${evT(e)}</div><div class="dw">${esc(e.cal)}${e.loc ? ' · ' + esc(e.loc) : ''}</div></div></div>`;
 const evWeek = e => `<div class="ev${evAttr(e)}" style="--c:${evColor(e.c)}"><small>${e.t ? esc(e.t) : 'All day'}</small><div>${evT(e)}</div><i>${esc(e.cal)}</i></div>`;
-const TABS_P = [['calendar', '📅', 'Calendar'], ['chores', '✅', 'Chores'], ['rewards', '🎁', 'Rewards'], ['meals', '🍽️', 'Dinner'], ['groceries', '🛒', 'Groceries'], ['honey', '📝', 'Honey-do'], ['parent', '🔒', 'Parent']];
-const TABS_T = TABS_P.slice(0, 5);
+const TABS_P = [['calendar', '📅', 'Calendar'], ['chores', '✅', 'Chores'], ['colors', '🌈', 'Colors'], ['rewards', '🎁', 'Rewards'], ['meals', '🍽️', 'Dinner'], ['groceries', '🛒', 'Groceries'], ['honey', '📝', 'Honey-do'], ['parent', '🔒', 'Parent']];
+const TABS_T = TABS_P.filter(t => ['calendar', 'chores', 'rewards', 'meals', 'groceries'].indexOf(t[0]) >= 0);
 const tabs = () => isParent() ? TABS_P : TABS_T;
 const tab = () => { const h = location.hash.slice(1); return tabs().some(t => t[0] === h) ? h : 'calendar'; };
 const noKids = () => `<section class="panel"><p class="empty">${isParent() ? 'No kids yet. Add them in the Parent tab under Family &amp; sharing.' : 'Your profile is not set up yet. Ask a parent.'}</p></section>`;
@@ -220,7 +221,7 @@ function kidStrip(m) {
   return '<div class="kids">' + D.kids.map(k => { const ch = todayChores(k); const dn = ch.filter(c => st(t, k.id, c.id)).length; return `<button class="kid ${k.id === selKid ? 'on' : ''}" style="--c:${k.color}" data-act="kid" data-v="${esc(k.id)}"><span class="av">${ico(k.emoji)}</span><span class="kn">${esc(k.name)}</span><span class="kt">🪙 ${m === 'rewards' ? avail(k, 'silver') : (k.balance || 0)} ${GC} ${m === 'rewards' ? avail(k, 'gold') : (k.gold || 0)}${m === 'chores' ? ` · ${dn}/${ch.length} done` : ''}</span></button>`; }).join('') + '</div>';
 }
 function choreStat(k) { const ch = todayChores(k), t = today(); const ap = ch.filter(c => st(t, k.id, c.id) === 'approved').length, pe = ch.filter(c => st(t, k.id, c.id) === 'pending').length; return { n: ch.length, ap, pe, all: ch.length > 0 && ap === ch.length, wait: pe > 0 && ap + pe === ch.length }; }
-function choreRow() { return '<div class="crow">' + visKids().map(k => { const s = choreStat(k); return `<button class="cchip ${s.all ? 'done' : s.wait ? 'wait' : ''}" style="--c:${k.color}" data-act="goChores" data-v="${esc(k.id)}"><span>${ico(k.emoji)}</span><span class="ct">${esc(k.name)}'s chores</span><small>${s.all ? '✅' : s.wait ? '⏳' : (s.ap + s.pe) + '/' + s.n}</small></button>`; }).join('') + '</div>'; }
+function choreRow() { return '<div class="crow">' + visKids().map(k => { const s = choreStat(k); return `<button class="cchip ${s.all ? 'done' : s.wait ? 'wait' : ''}" style="--c:${k.color}" data-act="goChores" data-v="${esc(k.id)}">${onChart(k) ? `<span class="cring" style="--ring:${LEVELS[lvOf(k)].c}" title="${LEVELS[lvOf(k)].name}">${ico(k.emoji)}</span>` : `<span>${ico(k.emoji)}</span>`}<span class="ct">${esc(k.name)}'s chores</span><small>${s.all ? '✅' : s.wait ? '⏳' : (s.ap + s.pe) + '/' + s.n}</small></button>`; }).join('') + '</div>'; }
 function choreMini() { return visKids().map(k => { const s = choreStat(k); return `<div class="ev cm ${s.all ? 'done' : s.wait ? 'wait' : ''}" style="--c:${k.color}" data-act="goChores" data-v="${esc(k.id)}"><div>${esc(k.name)}'s chores</div></div>`; }).join(''); }
 function mealLine(k) { const m = D.meals[k]; if (!m || !m.cook) return ''; return `<div class="dev" style="--c:${color(m.cook)}"><div class="dt">Dinner</div><div><div class="dn">🍳 ${esc(m.cook)} to cook dinner</div>${m.d ? `<div class="dw">${esc(m.d)}</div>` : ''}</div></div>`; }
 
@@ -254,12 +255,89 @@ function flexSection(k) {
   return `<section class="panel" style="--c:#f97316"><div class="ph"><h2>⭐ Flex chores</h2><span class="fsub">First come, first served.</span></div><div class="grid">` + fl.map(f => { const o = flexOwner(f.id), mine = o && o.kid === k.id; return `<div class="card ${mine ? o.st : o ? 'taken' : ''}"><div class="ic">${ico(f.icon)}</div><div class="nm">${esc(f.name)}</div><div class="tk">+${f.tokens} ${f.cur === 'gold' ? GC : '🪙'}</div>` + (!o ? `<button class="big" data-act="fDone" data-v="${esc(f.id)}">I did it!</button>` : !mine ? `<div class="big need">Done by ${esc(o.name)}</div>` : o.st === 'pending' ? `<button class="big wait" data-act="undo" data-v="${esc(o.id)}">⏳ Waiting for parent<small>tap to undo</small></button>` : '<div class="big ok">✅ Earned!</div>') + '</div>'; }).join('') + '</div></section>';
 }
 
+// Color chart. A kid's color for the day sits on their record; no entry for today means START.
+const cc = () => D.cfg.color || {};
+const onChart = k => (cc().who || []).indexOf(k.id) >= 0;
+const lvOf = k => levelIdx((k.colorDays || {})[today()] || START);
+const cNote = id => (cc().notes || {})[id] || '';
+const dGold = () => cc().gold === undefined ? 5 : cc().gold;
+const dFree = () => cc().free !== false;
+const dPrize = () => [dGold() ? `${dGold()} ${GC} gold` : '', dFree() ? 'a free silver prize' : ''].filter(Boolean).join(' and ');
+const freeLeft = k => (k.freebies || 0) - pending().filter(p => p.type === 'reward' && p.kid === k.id && p.free).length;
+let cSel = null, cMove = null, cAsk = null, cPin = false, cPick = false, dragging = false, dragEnd = 0;
+const chartChips = () => '<div class="chips">' + D.kids.map(k => `<button class="chip ${onChart(k) ? 'on' : ''}" style="--c:${k.color}" data-act="cWho" data-v="${esc(k.id)}">${onChart(k) ? '✓ ' : ''}${ico(k.emoji)} ${esc(k.name)}</button>`).join('') + '</div>';
+V.colors = () => {
+  if (cPin && !unlocked()) return V.pin();
+  if (!D.kids.length) return noKids();
+  const ks = D.kids.filter(onChart);
+  if (!ks.length) cPick = true;
+  if (cPick) return `<section class="panel"><h2>🌈 Color chart</h2>${unlocked() ? '<p class="empty">Tap the kids who are on the chart. You can change this later in the Parent tab.</p>' + chartChips() + (ks.length ? '<button class="btn" data-act="cDone">Done</button>' : '') : '<p class="empty">Nobody is on the chart yet.</p><button class="btn" data-act="cUnlock">Pick kids</button>'}</section>`;
+  const bands = LEVELS.map(l => `<div class="cband" style="--b:${l.c};--ink:${l.ink}"><span class="cbi">${l.icon}</span><div class="cbt"><b>${l.name}</b><span>${esc(cNote(l.id) || l.tag)}</span></div></div>`).join('');
+  const w = 100 / ks.length;
+  const pins = ks.map((k, i) => `<button class="cpin ${cSel === k.id ? 'sel' : ''}" style="--c:${k.color};left:calc(${w * i}% + 8px);max-width:calc(${w}% - 12px);top:calc(${lvOf(k)} * var(--h) + 6px)" data-pin="${esc(k.id)}" data-act="cSel" data-v="${esc(k.id)}" aria-label="${esc(k.name)}, ${LEVELS[lvOf(k)].name}"><span class="cav">${ico(k.emoji)}</span><span class="cnm">${esc(k.name)}</span></button>`).join('');
+  return `<section class="panel"><div class="ph"><h2>🌈 Color chart</h2>${unlocked() ? '<button class="btn ghost" data-act="lock">Lock</button>' : '<button class="btn ghost" data-act="cUnlock">🔒 Move kids</button>'}</div><div class="cwrap ${unlocked() ? '' : 'solo'}"><div class="cboard">${bands}<div class="clanes">${pins}</div></div>${unlocked() ? colorSheet(ks) : ''}</div></section>`;
+};
+function colorSheet(ks) {
+  const k = ks.find(k => k.id === cSel); if (!k) return '<p class="hint">Drag a kid up or down one color, or tap them for buttons. Everyone starts on green each day.</p>';
+  const i = lvOf(k), up = LEVELS[i - 1], dn = LEVELS[i + 1], x = `<button class="mini" data-act="cSel" data-v="" aria-label="Close">✕</button>`;
+  if (cAsk === k.id) { const paid = (k.dragonDays || {})[today()], pz = dPrize(); return `<div class="csheet"><div class="cst">🐉 Give ${esc(k.name)} a Super Pink Dragon Day?</div><p class="hint">${paid ? 'Already paid out today, so nothing extra this time.' : pz ? 'Pays ' + pz + ' right away.' : ''}</p><div class="cmv"><button class="btn ghost" data-act="cNo">Not yet</button><button class="btn" data-act="cYes" data-v="${esc(k.id)}">Yes, Dragon Day!</button></div></div>`; }
+  const why = cMove && cMove.kid === k.id ? `<p class="hint">Why? (optional)</p><div class="chips">${REASONS[cMove.dir].map(t => `<button class="chip ${cMove.why === t ? 'on' : ''}" style="--c:#2b2622" data-act="cWhy" data-v="${t}">${t}</button>`).join('')}</div>` : '';
+  return `<div class="csheet"><div class="cst"><span class="csw" style="--b:${LEVELS[i].c}"></span>${esc(k.name)} is on ${LEVELS[i].name}${x}</div><div class="cmv"><button class="btn" ${dn ? '' : 'disabled'} data-act="cStep" data-v="${esc(k.id)}|1">▼ ${dn ? dn.name : 'Bottom'}</button><button class="btn" ${up ? '' : 'disabled'} data-act="cStep" data-v="${esc(k.id)}|-1">▲ ${up ? (up.id === TOP ? 'Dragon Day' : up.name) : 'Top'}</button></div>${why}</div>`;
+}
+// One band at a time. Reaching the top asks first, because it pays out.
+function stepColor(id, d, sure) {
+  const k = kidOf(id); if (!k) return; cSel = id;
+  if (!unlocked()) { cPin = true; render(); return; }
+  const from = lvOf(k), to = from + d; if (!LEVELS[to]) return;
+  if (LEVELS[to].id === TOP && !sure) { cAsk = id; cMove = null; setTimeout(() => { render(); const el = $('.csheet'); if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, 0); return; }
+  cAsk = null;
+  const t = today(), h = doc(hc('history')), text = `${k.name} moved ${d < 0 ? 'up' : 'down'} to ${LEVELS[to].name}`;
+  cMove = { kid: id, dir: d < 0 ? 'up' : 'down', h: h.id, text, why: '' };
+  const cut = dkey(new Date(Date.now() - 60 * 864e5)), days = kd => ({ ...keepDays(kd.colorDays, cut), [t]: LEVELS[to].id });
+  if (LEVELS[to].id !== TOP) { const b = writeBatch(db); b.update(hp('kids', id), { colorDays: days(k) }); b.set(h, { ts: Date.now(), text }); return b.commit(); }
+  const gold = dGold(), free = dFree();
+  // Transaction so two phones can't pay the same Dragon Day twice.
+  return runTransaction(db, async tx => {
+    const s = await tx.get(hp('kids', id)); if (!s.exists()) return;
+    const kd = s.data(), up = { colorDays: days(kd) }, pay = !(kd.dragonDays || {})[t];
+    if (pay) { up.dragonDays = { ...keepDays(kd.dragonDays, cut), [t]: 1 }; if (gold) up.gold = (kd.gold || 0) + gold; if (free) up.freebies = (kd.freebies || 0) + 1; }
+    tx.update(hp('kids', id), up); tx.set(h, { ts: Date.now(), text });
+    if (pay && (gold || free)) tx.set(doc(hc('history')), { ts: Date.now() + 1, text: `${k.name} earned ${[gold ? gold + ' gold' : '', free ? 'a free silver prize' : ''].filter(Boolean).join(' and ')} for Dragon Day` });
+  }).catch(e => { cMove = null; render(); throw e; });
+}
+// Plays on every open parent device (the kitchen tablet too) when a kid reaches the top.
+function dragonWatch(was) {
+  const t = today();
+  D.kids.forEach(k => { const o = was.find(x => x.id === k.id); if (o && onChart(k) && (k.colorDays || {})[t] === TOP && (o.colorDays || {})[t] !== TOP) celebrate(k.name, ico(k.emoji), (k.dragonDays || {})[t] && !(o.dragonDays || {})[t] ? dPrize() : ''); });
+}
+root.addEventListener('pointerdown', e => {
+  const pin = e.target.closest('[data-pin]'); if (!pin || dragging || e.button) return;
+  // Locked: trying to drag asks for the PIN, same as a tap.
+  if (!unlocked()) { addEventListener('pointerup', () => setTimeout(() => { if (tab() === 'colors' && !unlocked()) { cSel = pin.dataset.pin; cPin = true; render(); } }, 0), { once: true }); return; }
+  const id = pin.dataset.pin, i = lvOf(kidOf(id)), bands = [...root.querySelectorAll('.cband')], h = bands[0].offsetHeight, y0 = e.clientY; let dy = 0, to = 0, moved = false;
+  dragging = true; try { pin.setPointerCapture(e.pointerId); } catch (x) { }
+  const move = ev => {
+    if (ev.pointerId !== e.pointerId) return;
+    dy = ev.clientY - y0; if (!moved && Math.abs(dy) < 8) return; moved = true; pin.classList.add('drag');
+    dy = Math.max(i > 0 ? -h : 0, Math.min(i < bands.length - 1 ? h : 0, dy)); pin.style.transform = `translateY(${dy}px)`;
+    to = Math.abs(dy) > h * .45 ? Math.sign(dy) : 0; bands.forEach((b, n) => b.classList.toggle('aim', n === i + to));
+  };
+  const end = ev => {
+    if (ev.pointerId !== e.pointerId) return;
+    removeEventListener('pointermove', move); removeEventListener('pointerup', end); removeEventListener('pointercancel', end);
+    dragging = false; if (!moved) { if (needRender) setTimeout(go, 0); return; }
+    dragEnd = Date.now(); needRender = false;
+    if (to && ev.type === 'pointerup') safe(stepColor(id, to)); render();
+  };
+  addEventListener('pointermove', move); addEventListener('pointerup', end); addEventListener('pointercancel', end);
+});
+
 V.rewards = () => {
   const k = curKid(); if (!k) return noKids();
   const mine = pending().filter(p => p.type === 'reward' && p.kid === k.id), mineR = D.cfg.rewards.filter(r => !r.who || r.who.indexOf(k.id) >= 0);
-  const sec = (cur, title) => { const list = mineR.filter(r => (r.cur || 'silver') === cur); if (!list.length) return ''; const a = avail(k, cur), cn = cur === 'gold' ? GC : '🪙'; return `<h3 class="rh">${cn} ${title}</h3><div class="grid">` + list.map(r => { const ok = a >= r.cost; return `<div class="card ${ok ? '' : 'locked'} ${cur}"><div class="ic">${ico(r.icon)}</div><div class="nm">${esc(r.name)}</div><div class="tk">${r.cost} ${cn}</div>` + (ok ? `<button class="big" data-act="redeem" data-v="${esc(r.id)}">Trade in</button>` : `<div class="big need">Need ${r.cost - a} more</div>`) + '</div>'; }).join('') + '</div>'; };
-  const hs = held(k, 'silver'), hg = held(k, 'gold');
-  return kidStrip('rewards') + `<section class="panel" style="--c:${k.color}"><div class="ph"><h2>${ico(k.emoji)} ${esc(k.name)}'s rewards</h2><div class="bal">🪙 <b>${avail(k, 'silver')}</b> silver · ${GC} <b>${avail(k, 'gold')}</b> gold${hs || hg ? ` <small>(${[hs ? hs + ' silver' : '', hg ? hg + ' gold' : ''].filter(Boolean).join(', ')} on hold)</small>` : ''}</div></div>` + (mine.length ? '<div class="holds">' + mine.map(p => `<div class="hold"><span>${ico(p.icon)} ${esc(p.name)} · waiting for parent</span><button class="mini" data-act="cancelRedeem" data-v="${esc(p.id)}">Cancel</button></div>`).join('') + '</div>' : '') + (sec('silver', 'Silver rewards') + sec('gold', 'Gold rewards · 1 gold = $1') || '<p class="empty">No rewards on the menu yet.</p>') + '</section>';
+  const sec = (cur, title) => { const list = mineR.filter(r => (r.cur || 'silver') === cur); if (!list.length) return ''; const a = avail(k, cur), cn = cur === 'gold' ? GC : '🪙'; return `<h3 class="rh">${cn} ${title}</h3><div class="grid">` + list.map(r => { const ok = a >= r.cost; return `<div class="card ${ok || (free && cur === 'silver') ? '' : 'locked'} ${cur}"><div class="ic">${ico(r.icon)}</div><div class="nm">${esc(r.name)}</div><div class="tk">${r.cost} ${cn}</div>` + (ok ? `<button class="big" data-act="redeem" data-v="${esc(r.id)}">Trade in</button>` : `<div class="big need">Need ${r.cost - a} more</div>`) + (free && cur === 'silver' ? `<button class="big pinkb" data-act="redeemFree" data-v="${esc(r.id)}">🐉 Get it free</button>` : '') + '</div>'; }).join('') + '</div>'; };
+  const free = freeLeft(k) > 0, hs = held(k, 'silver'), hg = held(k, 'gold');
+  return kidStrip('rewards') + `<section class="panel" style="--c:${k.color}"><div class="ph"><h2>${ico(k.emoji)} ${esc(k.name)}'s rewards</h2><div class="bal">🪙 <b>${avail(k, 'silver')}</b> silver · ${GC} <b>${avail(k, 'gold')}</b> gold${hs || hg ? ` <small>(${[hs ? hs + ' silver' : '', hg ? hg + ' gold' : ''].filter(Boolean).join(', ')} on hold)</small>` : ''}</div></div>` + (mine.length ? '<div class="holds">' + mine.map(p => `<div class="hold"><span>${ico(p.icon)} ${esc(p.name)} · waiting for parent</span><button class="mini" data-act="cancelRedeem" data-v="${esc(p.id)}">Cancel</button></div>`).join('') + '</div>' : '') + (free ? `<div class="dfree">🐉 Dragon Day prize! Pick any silver reward for free${freeLeft(k) > 1 ? ` (${freeLeft(k)} left)` : ''}.</div>` : '') + (sec('silver', 'Silver rewards') + sec('gold', 'Gold rewards · 1 gold = $1') || '<p class="empty">No rewards on the menu yet.</p>') + '</section>';
 };
 
 const gItem = g => `<div class="gi ${g.done ? 'got' : ''}">${isParent() ? `<button class="gc" data-act="gToggle" data-v="${g.id}">${g.done ? '✓' : ''}</button>` : ''}<span>${esc(g.name)}</span>${isParent() ? `<button class="sb s-${(g.store || 'Other').toLowerCase()}" data-act="gStore" data-v="${g.id}">${esc(g.store || 'Other')}</button><button class="mini no" data-act="gDel" data-v="${g.id}">✕</button>` : `<span class="sb s-${(g.store || 'Other').toLowerCase()}">${esc(g.store || 'Other')}</span>`}</div>`;
@@ -292,7 +370,7 @@ V.honey = () => {
 V.pin = () => {
   if (D.pinHash === undefined) return '<section class="panel pinbox"><p class="empty">Loading…</p></section>';
   if (D.pinHash === null) return `<section class="panel pinbox"><h2>Set a parent PIN</h2><form class="add" data-form="pin"><input name="pin" inputmode="numeric" maxlength="4" placeholder="4-digit PIN" required><button class="btn">Save PIN</button></form></section>`;
-  return `<section class="panel pinbox"><h2>Parent PIN</h2><div class="dots">${[0, 1, 2, 3].map(i => `<i class="${i < pinBuf.length ? 'f' : ''}"></i>`).join('')}</div><div class="pad">` + [1, 2, 3, 4, 5, 6, 7, 8, 9, '', 0, '⌫'].map(d => d === '' ? '<span></span>' : `<button data-act="${d === '⌫' ? 'pinDel' : 'pin'}" data-v="${d}">${d}</button>`).join('') + '</div><p class="hint">Unlocks the Parent tab and honey-do list on this device for 10 minutes.</p></section>';
+  return `<section class="panel pinbox"><h2>Parent PIN</h2><div class="dots">${[0, 1, 2, 3].map(i => `<i class="${i < pinBuf.length ? 'f' : ''}"></i>`).join('')}</div><div class="pad">` + [1, 2, 3, 4, 5, 6, 7, 8, 9, '', 0, '⌫'].map(d => d === '' ? '<span></span>' : `<button data-act="${d === '⌫' ? 'pinDel' : 'pin'}" data-v="${d}">${d}</button>`).join('') + '</div><p class="hint">Unlocks the Parent tab, honey-do list and color chart on this device for 10 minutes.</p></section>';
 };
 
 const armBtn = (key, label, act, v) => armed === key ? `<button class="mini no" data-act="${act}" data-v="${esc(v)}">Tap again to confirm</button>` : `<button class="mini no" data-act="arm" data-v="${esc(key)}">${label}</button>`;
@@ -303,11 +381,12 @@ V.parent = () => {
   if (!unlocked()) return V.pin();
   if (!kidOf(mgKid) && D.kids[0]) mgKid = D.kids[0].id;
   const mk = kidOf(mgKid), P = pending();
-  let h = `<section class="panel"><div class="ph"><h2>Approvals</h2><div>${P.length > 1 ? '<button class="btn" data-act="approveAll">Approve all</button> ' : ''}<button class="btn ghost" data-act="lock">Lock</button></div></div>` + (P.length ? P.map(p => { const k = kidOf(p.kid); if (!k) return ''; return `<div class="row"><span class="dot" style="background:${k.color}"></span><b>${esc(k.name)}</b><span class="what">${ico(p.icon)} ${esc(p.name)}${p.date !== today() ? ` <small>(${esc(p.date)})</small>` : ''}</span><span class="amt ${p.type}">${p.type === 'chore' ? '+' + p.tokens : '−' + p.cost} ${p.cur === 'gold' ? GC : '🪙'}</span><button class="btn ok" data-act="approve" data-v="${esc(p.id)}">Approve</button><button class="btn no" data-act="deny" data-v="${esc(p.id)}">Deny</button></div>`; }).join('') : '<p class="empty">Nothing waiting. 🎉</p>') + '</section>';
-  h += '<section class="panel"><h2>Balances</h2>' + (D.kids.length ? '<div class="bals">' + D.kids.map(k => `<div class="balrow"><span class="dot" style="background:${k.color}"></span>${ico(k.emoji)} ${esc(k.name)}<b>🪙 ${k.balance || 0}</b><button class="mini" data-act="adj" data-v="${esc(k.id)}|-1">−1</button><button class="mini" data-act="adj" data-v="${esc(k.id)}|1">+1</button><b class="gb">${GC} ${k.gold || 0}</b><button class="mini" data-act="adjG" data-v="${esc(k.id)}|-1">−1</button><button class="mini" data-act="adjG" data-v="${esc(k.id)}|1">+1</button></div>`).join('') + '</div>' : '<p class="empty">No kids yet.</p>') + '</section>';
+  let h = `<section class="panel"><div class="ph"><h2>Approvals</h2><div>${P.length > 1 ? '<button class="btn" data-act="approveAll">Approve all</button> ' : ''}<button class="btn ghost" data-act="lock">Lock</button></div></div>` + (P.length ? P.map(p => { const k = kidOf(p.kid); if (!k) return ''; return `<div class="row"><span class="dot" style="background:${k.color}"></span><b>${esc(k.name)}</b><span class="what">${ico(p.icon)} ${esc(p.name)}${p.date !== today() ? ` <small>(${esc(p.date)})</small>` : ''}</span><span class="amt ${p.type}">${p.free ? '🐉 Free' : `${p.type === 'chore' ? '+' + p.tokens : '−' + p.cost} ${p.cur === 'gold' ? GC : '🪙'}`}</span><button class="btn ok" data-act="approve" data-v="${esc(p.id)}">Approve</button><button class="btn no" data-act="deny" data-v="${esc(p.id)}">Deny</button></div>`; }).join('') : '<p class="empty">Nothing waiting. 🎉</p>') + '</section>';
+  h += '<section class="panel"><h2>Balances</h2>' + (D.kids.length ? '<div class="bals">' + D.kids.map(k => `<div class="balrow"><span class="dot" style="background:${k.color}"></span>${ico(k.emoji)} ${esc(k.name)}<b>🪙 ${k.balance || 0}</b><button class="mini" data-act="adj" data-v="${esc(k.id)}|-1">−1</button><button class="mini" data-act="adj" data-v="${esc(k.id)}|1">+1</button><b class="gb">${GC} ${k.gold || 0}</b><button class="mini" data-act="adjG" data-v="${esc(k.id)}|-1">−1</button><button class="mini" data-act="adjG" data-v="${esc(k.id)}|1">+1</button>${k.freebies ? `<span>🐉 ${k.freebies} free</span><button class="mini" data-act="freeDn" data-v="${esc(k.id)}">−1</button>` : ''}</div>`).join('') + '</div>' : '<p class="empty">No kids yet.</p>') + '</section>';
   if (mk) h += '<section class="panel"><h2>Chore charts</h2><div class="chips">' + D.kids.map(k => `<button class="chip ${k.id === mgKid ? 'on' : ''}" style="--c:${k.color}" data-act="mg" data-v="${esc(k.id)}">${ico(k.emoji)} ${esc(k.name)}</button>`).join('') + '</div>' + choresOf(mk).map(c => `<div class="row"><span class="what"><button class="pkb" data-act="pickChore" data-v="${esc(c.id)}">${ico(c.icon)}</button> ${esc(c.name)}</span><input class="num" type="number" min="0" value="${c.tokens}" data-change="choreTok" data-v="${esc(c.id)}"> 🪙<button class="mini no" data-act="delChore" data-v="${esc(c.id)}">Remove</button><span class="fwho">${dayChips(c)}</span></div>`).join('') + `<form class="add" data-form="addChore"><input type="hidden" name="icon" value=""><button type="button" class="emo pkb" data-act="pickField" data-v="chore">🧹</button><input name="name" placeholder="New chore for ${esc(mk.name)}" required><input name="tokens" type="number" min="0" value="1" class="num"><button class="btn">Add</button></form><p class="hint">Tap the days to make a chore day-specific. All days lit means every day.</p></section>`;
   h += '<section class="panel"><h2>⭐ Flex chores</h2>' + D.cfg.flex.map(f => `<div class="row"><span class="what"><button class="pkb" data-act="pickFlex" data-v="${esc(f.id)}">${ico(f.icon)}</button> ${esc(f.name)}</span>${whoChips(D.kids, 'fWho', f)}<input class="num" type="number" min="0" value="${f.tokens}" data-change="flexTok" data-v="${esc(f.id)}"><button class="mini" data-act="fCur" data-v="${esc(f.id)}">${f.cur === 'gold' ? GC + ' Gold' : '🪙 Silver'}</button><button class="mini no" data-act="delFlex" data-v="${esc(f.id)}">Remove</button></div>`).join('') + '<form class="add" data-form="addFlex"><input type="hidden" name="icon" value=""><button type="button" class="emo pkb" data-act="pickField" data-v="flex">⭐</button><input name="name" placeholder="New flex chore" required><input name="tokens" type="number" min="0" value="2" class="num"><button class="btn">Add</button></form></section>';
   h += '<section class="panel"><h2>Rewards menu</h2>' + D.cfg.rewards.map(r => `<div class="row"><span class="what"><button class="pkb" data-act="pickReward" data-v="${esc(r.id)}">${ico(r.icon)}</button> ${esc(r.name)}</span>${whoChips(D.kids, 'rWho', r)}<input class="num" type="number" min="0" value="${r.cost}" data-change="rewardCost" data-v="${esc(r.id)}"><button class="mini" data-act="rCur" data-v="${esc(r.id)}">${r.cur === 'gold' ? GC + ' Gold' : '🪙 Silver'}</button><button class="mini no" data-act="delReward" data-v="${esc(r.id)}">Remove</button></div>`).join('') + '<form class="add" data-form="addReward"><input type="hidden" name="icon" value=""><button type="button" class="emo pkb" data-act="pickField" data-v="reward">🎁</button><input name="name" placeholder="New reward" required><input name="cost" type="number" min="0" value="2" class="num"><button class="btn">Add</button></form></section>';
+  h += '<section class="panel"><h2>🌈 Color chart</h2><p class="hint">Tap who is on the chart.</p>' + chartChips() + '<p class="hint">Write what each color earns or costs. It shows on the chart.</p>' + LEVELS.map(l => `<div class="row"><span class="csw" style="--b:${l.c}"></span><b style="flex:1 1 130px">${l.name}</b><input class="cnote" maxlength="60" value="${esc(cNote(l.id))}" placeholder="${levelIdx(l.id) > levelIdx(START) ? 'Consequence' : l.id === START ? 'What it means' : 'Benefit'} (blank shows “${l.tag}”)" data-change="colNote" data-v="${l.id}" aria-label="${l.name}"></div>`).join('') + `<div class="row"><span class="what">🐉 Dragon Day pays</span><input class="num" type="number" min="0" value="${dGold()}" data-change="colGold" aria-label="Dragon Day gold"> ${GC} gold</div><label class="tg"><input type="checkbox" data-change="colFree" ${dFree() ? 'checked' : ''}> Dragon Day also gives a free silver prize</label></section>`;
   // Family & sharing
   const teenOf = kid => D.members.find(m => m.role === 'teen' && m.kidId === kid);
   h += `<section class="panel"><h2>Family &amp; sharing</h2><form class="add" data-form="hhName"><input name="name" value="${esc(D.hh.name || '')}" placeholder="Household name" required><button class="btn ghost">Rename</button></form><p class="hint">Household ID (for calendar sync): <b>${esc(HID)}</b> <button class="mini" data-act="copyHid">Copy</button></p>`;
@@ -341,7 +420,7 @@ function render() {
   if (focusId) { const el = document.getElementById(focusId); if (el) el.focus(); }
 }
 const typing = () => { const ae = document.activeElement; return ae && root.contains(ae) && (ae.tagName === 'TEXTAREA' || (ae.tagName === 'INPUT' && ae.type !== 'checkbox' && ae.type !== 'color')) && ae.value; };
-function go() { if (typing()) { needRender = true; return; } render(); }
+function go() { if (typing() || dragging) { needRender = true; return; } render(); }
 root.addEventListener('focusout', () => { if (needRender) setTimeout(() => { if (!typing()) { needRender = false; render(); } }, 0); });
 
 // ---------- actions ----------
@@ -357,6 +436,10 @@ async function approve(r, extra) {
   if (r.type === 'reward') {
     await runTransaction(db, async tx => {
       const rs = await tx.get(rr), ks = await tx.get(kr); if (!rs.exists()) return;
+      if (r.free) {
+        const n = ks.exists() ? ks.data().freebies || 0 : 0; if (n < 1) throw new Error(`${k.name} has no free prize left. Deny this one.`);
+        tx.update(kr, { freebies: n - 1 }); tx.delete(rr); tx.set(doc(hc('history')), { ts: Date.now(), text: `${k.name} used a Dragon Day free prize for "${r.name}"` }); return;
+      }
       if (ks.exists()) { const kd = ks.data(); if (r.cur === 'gold') tx.update(kr, { gold: Math.max(0, (kd.gold || 0) - r.cost) }); else tx.update(kr, { balance: Math.max(0, (kd.balance || 0) - r.cost) }); }
       tx.delete(rr); tx.set(doc(hc('history')), { ts: Date.now(), text: `${k.name} traded ${r.cost} ${r.cur === 'gold' ? 'gold' : 'silver'} for "${r.name}"` });
     });
@@ -419,10 +502,20 @@ const A = {
   fDone: async v => { const k = curKid(), f = D.cfg.flex.find(f => f.id === v); if (!k || !f) return; if (flexOwner(v)) { toast('Someone already grabbed that one'); return; } try { await markChore(k, f, true); } catch (e) { if (e.code === 'permission-denied') toast('Someone already grabbed that one'); else throw e; } },
   undo: async v => { const r = D.req.find(r => r.id === v); if (!r || r.status !== 'pending') return; await deleteDoc(hp('requests', v)); },
   redeem: async v => { const k = curKid(), r = D.cfg.rewards.find(r => r.id === v); if (!k || !r) return; const cur = r.cur || 'silver'; if (avail(k, cur) < r.cost) return; await addDoc(hc('requests'), { type: 'reward', kid: k.id, kidName: k.name, ref: r.id, name: r.name, icon: r.icon, cost: r.cost, cur, date: today(), flex: false, status: 'pending', by: USER.uid, ts: Date.now() }); toast('Request sent to a parent.'); },
+  redeemFree: async v => { const k = curKid(), r = D.cfg.rewards.find(r => r.id === v); if (!k || !r || r.cur === 'gold' || freeLeft(k) < 1) return; await addDoc(hc('requests'), { type: 'reward', kid: k.id, kidName: k.name, ref: r.id, name: r.name, icon: r.icon, cost: 0, cur: 'silver', free: true, date: today(), flex: false, status: 'pending', by: USER.uid, ts: Date.now() }); toast('Request sent to a parent.'); },
+  cSel: v => { if (Date.now() - dragEnd < 400) return; cAsk = null; cMove = null; if (v && !unlocked()) { cSel = v; cPin = true; } else cSel = v && cSel !== v ? v : null; render(); const el = $('.csheet'); if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); },
+  cDone: () => { cPick = false; render(); },
+  cUnlock: () => { cPin = true; render(); },
+  cStep: v => { const [id, d] = v.split('|'); return stepColor(id, +d); },
+  cYes: v => stepColor(v, -1, true),
+  cNo: () => { cAsk = null; render(); },
+  cWhy: v => { if (!cMove) return; cMove.why = cMove.why === v ? '' : v; const m = cMove; render(); return updateDoc(hp('history', m.h), { text: m.text + (m.why ? ' (' + m.why.toLowerCase() + ')' : '') }); },
+  cWho: v => { if (pinFirst()) return; const w = (cc().who || []).slice(), i = w.indexOf(v); if (i >= 0) w.splice(i, 1); else w.push(v); return cfgSet({ 'color.who': w }); },
+  freeDn: v => { const k = kidOf(v); if (!k || !(k.freebies > 0)) return; return kidSet(v, { freebies: k.freebies - 1 }).then(() => log(`${k.name}: free prize removed`)); },
   cancelRedeem: v => deleteDoc(hp('requests', v)),
   pin: async v => { if (pinBuf.length >= 4) return; pinBuf += v; if (pinBuf.length < 4) { render(); return; } const h = await hashPin(pinBuf); pinBuf = ''; if (h === D.pinHash) ss.set(unlockKey(), String(Date.now() + 600000)); else toast('Wrong PIN'); render(); },
   pinDel: () => { pinBuf = pinBuf.slice(0, -1); render(); },
-  lock: () => { ss.set(unlockKey(), '0'); render(); },
+  lock: () => { ss.set(unlockKey(), '0'); cPin = false; cSel = cMove = cAsk = null; render(); },
   approve: async v => { const r = D.req.find(r => r.id === v); if (r) await approve(r); },
   deny: async v => { const r = D.req.find(r => r.id === v); if (!r) return; const k = kidOf(r.kid); await deleteDoc(hp('requests', v)); if (k) await log(r.type === 'chore' ? `${k.name}: "${r.name}" not approved` : `${k.name}: "${r.name}" request denied`); },
   approveAll: async () => { const s = new Set(); for (const r of pending().slice()) await approve(r, s); },
@@ -500,6 +593,9 @@ const C = {
   choreTok: (v, val) => kidSet(mgKid, { chores: choresOf(kidOf(mgKid)).map(c => c.id === v ? { ...c, tokens: Math.max(0, parseInt(val) || 0) } : c) }),
   flexTok: (v, val) => cfgSet({ flex: D.cfg.flex.map(f => f.id === v ? { ...f, tokens: Math.max(0, parseInt(val) || 0) } : f) }),
   rewardCost: (v, val) => cfgSet({ rewards: D.cfg.rewards.map(r => r.id === v ? { ...r, cost: Math.max(0, parseInt(val) || 0) } : r) }),
+  colNote: (v, val) => cfgSet({ ['color.notes.' + v]: String(val).trim() }),
+  colGold: (v, val) => cfgSet({ 'color.gold': Math.max(0, parseInt(val) || 0) }),
+  colFree: (v, val, el) => cfgSet({ 'color.free': el.checked }),
   devSaver: (v, val, el) => { ls.set('fh_saver', el.checked ? '1' : '0'); if (!el.checked) hideSaver(); },
   devWake: (v, val, el) => { ls.set('fh_wake', el.checked ? '1' : '0'); startWake(); }
 };
@@ -514,7 +610,7 @@ const safe = p => Promise.resolve(p).catch(e => { console.error(e); toast(errMsg
 root.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b && A[b.dataset.act]) safe(A[b.dataset.act](b.dataset.v, b)); });
 root.addEventListener('submit', e => { e.preventDefault(); const f = e.target; if (F[f.dataset.form]) safe(F[f.dataset.form](new FormData(f))); });
 root.addEventListener('change', e => { const i = e.target; if (i.dataset && C[i.dataset.change]) safe(C[i.dataset.change](i.dataset.v, i.value, i)); });
-addEventListener('hashchange', () => { pinBuf = ''; copyText = ''; render(); });
+addEventListener('hashchange', () => { pinBuf = ''; copyText = ''; cPin = cPick = false; cSel = cMove = cAsk = null; render(); });
 
 // ---------- install, wake lock ----------
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; render(); });

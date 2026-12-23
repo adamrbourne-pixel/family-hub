@@ -8,6 +8,7 @@ Live site: https://adamrbourne-pixel.github.io/family-hub/
 |---|---|
 | `index.html`, `app.css`, `app.js` | The app |
 | `event-editor.js` | The add/edit event form (changes go to Google Calendar through the sync script) |
+| `color-chart.js` | The behavior color chart: colors, dragon art and the Dragon Day celebration |
 | `firebase-config.js` | Firebase project settings. These are public by design; the security rules are what protect the data. |
 | `manifest.webmanifest`, `sw.js`, `icons/` | Let the app install on phones and tablets and open offline |
 | `firestore.rules` | Security rules, pasted into the Firebase console |
@@ -71,6 +72,7 @@ Upload the changed file(s) to the repo through **Add file → Upload files** and
 ## Notes
 - **Data lives in Firestore**, so every device stays in sync live. The Spark (free) plan easily covers one family.
 - **Gold coins:** a kid gets 1 gold automatically when a parent approves all of that kid's chores for the day. 1 gold = $1. Flex chores don't count toward gold.
+- **Color chart:** a kid's color for the day is saved on their own record, and every day starts on green. Moving a kid needs the parent PIN and goes one color at a time. Dragon Day pays once per kid per day. Pick who's on it and set the payouts in the Parent tab.
 - **Approvals use the chore's current value**, so a teen can't inflate how many coins a chore is worth.
 - **Old approved chore records** are cleaned up automatically after 3 days.
 
